@@ -111,7 +111,7 @@ function drawPlotLabel(ctx, plot, r) {
   ctx.fillStyle = 'rgba(24,38,20,.88)';
   roundRect(ctx, r.x + 8, r.y + r.h - 30, r.w - 16, 22, 7); ctx.fill();
   ctx.fillStyle = '#fffbe8'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center';
-  const label = plot.crop ? `${cropById(plot.crop).name} · ${stageLabel(plot)}${stageOf(plot) === 'mature' ? '' : ` ${daysLeft(plot)}d`}` : `Empty · ${moistureName(plot.moisture)}`;
+  const label = plot.crop ? `${cropById(plot.crop).name} · ${stageLabel(plot)}${stageOf(plot) === 'mature' ? '' : ` ${daysLeft(plot)}d`} · ${moistureName(plot.moisture)}` : `Empty · ${moistureName(plot.moisture)}`;
   ctx.fillText(label, r.x + r.w / 2, r.y + r.h - 15);
   ctx.textAlign = 'left';
 }
