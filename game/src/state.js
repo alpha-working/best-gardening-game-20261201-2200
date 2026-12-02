@@ -1,217 +1,199 @@
-// Deterministic garden state and rules for Rainledger Garden.
-import { CROPS, cropById, cropsForSeason, dayInSeason, rainOnDay, seasonOfDay, stageOf } from './crops.js';
+// Garden state and rules: beds, soil moisture, the watering can, seeds,
+// the harvest basket and the day cycle. Rendering reads this state; input
+// calls these actions; nothing here draws.
 
-export const PLOT_COUNT = 12;
+import { CROPS, cropsForSeason, growthStageFor } from "./crops.js";
+import { isRainDay, soilCarryOver } from "./weather.js";
+import { basketValue, sellPriceFor } from "./market.js";
+
+export const BED_COUNT = 12;
 export const CAN_CAPACITY = 6;
-export const COIN_GOAL = 150;
 
-function blankPlot(index) {
-  return { index, crop: null, age: 0, moisture: 0, pulse: 0 };
+export function emptyBed() {
+  return { cropId: null, growth: 0, moisture: 0, dryNights: 0 };
 }
 
-function inventoryWith(values) {
-  const out = {};
-  for (const crop of CROPS) out[crop.id] = values[crop.id] ?? 0;
-  return out;
-}
-
-export function createGardenState() {
+export function newGarden() {
   const state = {
-    day: 4,
+    season: 0,
+    day: 1,
+    year: 1,
     coins: 18,
-    can: 5,
-    tool: 'water',
-    selectedPlot: 0,
-    selectedCrop: 'pea',
-    gardener: { x: 1, y: 0, facing: 1 },
-    plots: Array.from({ length: PLOT_COUNT }, (_, index) => blankPlot(index)),
-    seeds: inventoryWith({ pea: 4, lettuce: 5, carrot: 3, kale: 2, tomato: 2, corn: 1, basil: 2, pumpkin: 1, beet: 2, leek: 1, garlic: 1, greens: 2 }),
-    harvest: inventoryWith({ pea: 2, lettuce: 1 }),
-    status: 'Spring beds are alive: water dry soil, harvest Ready crops, then end the day.',
-    banner: '',
-    effects: [],
-    totalHarvested: 3,
-    totalPlanted: 9,
+    beds: Array.from({ length: BED_COUNT }, emptyBed),
+    seeds: {},
+    basket: {},
+    tool: "plant",
+    selectedSeed: "pea",
+    selectedBed: 0,
+    gardenerBed: 0,
+    can: CAN_CAPACITY,
+    planted: 0,
+    harvested: 0,
     withered: 0,
+    message: "Spring begins: plant fast lettuce and peas for the day-10 festival.",
+    floats: [],
+    sprayBed: -1,
+    burstBed: -1,
+    daySummary: "",
+    won: false,
   };
-  setPlot(state, 0, 'pea', 3, 1);
-  setPlot(state, 1, 'lettuce', 1, 2);
-  setPlot(state, 2, 'carrot', 0, 1);
-  setPlot(state, 4, 'pea', 2, 1);
-  setPlot(state, 5, 'lettuce', 2, 0);
-  setPlot(state, 6, 'carrot', 3, 2);
-  setPlot(state, 8, 'pea', 0, 0);
-  setPlot(state, 9, 'carrot', 4, 1);
-  setPlot(state, 10, 'lettuce', 0, 2);
+  grantSeasonSeeds(state);
   return state;
 }
 
-export function setPlot(state, index, cropId, age, moisture) {
-  const plot = state.plots[index];
-  plot.crop = cropId;
-  plot.age = age;
-  plot.moisture = moisture;
-  plot.pulse = 0;
-  return plot;
-}
-
-export function currentSeason(state) {
-  return seasonOfDay(state.day);
-}
-
-export function seasonCrops(state) {
-  return cropsForSeason(currentSeason(state));
-}
-
-export function selectedPlot(state) {
-  return state.plots[state.selectedPlot];
-}
-
-export function moveGardenerToPlot(state, index) {
-  state.selectedPlot = index;
-  state.gardener.x = index % 4;
-  state.gardener.y = Math.floor(index / 4);
-  state.gardener.facing = state.gardener.x < 2 ? 1 : -1;
-}
-
-export function plantSeed(state, index = state.selectedPlot) {
-  const plot = state.plots[index];
-  const crop = cropById(state.selectedCrop);
-  moveGardenerToPlot(state, index);
-  if (plot.crop) return setStatus(state, `Bed ${index + 1} already holds ${cropById(plot.crop).name}.`);
-  if (!crop.seasons.includes(currentSeason(state))) return setStatus(state, `${crop.name} will not plant in this season.`);
-  if (state.seeds[crop.id] <= 0) return setStatus(state, `No ${crop.name} seeds left. Buy one or sell harvest first.`);
-  state.seeds[crop.id] -= 1;
-  state.totalPlanted += 1;
-  setPlot(state, index, crop.id, 0, plot.moisture);
-  plot.pulse = 18;
-  addEffect(state, index, `${crop.name} planted`);
-  return setStatus(state, `Planted ${crop.name} in bed ${index + 1}. Water it before the day ends.`);
-}
-
-export function waterPlot(state, index = state.selectedPlot) {
-  const plot = state.plots[index];
-  moveGardenerToPlot(state, index);
-  if (state.can <= 0) return setStatus(state, 'The watering can is empty. Press R or use Refill at the well.');
-  state.can -= 1;
-  plot.moisture = 2;
-  plot.pulse = 18;
-  addEffect(state, index, 'soaked');
-  return setStatus(state, `Bed ${index + 1} is soaked. Damp soil carries into tomorrow.`);
-}
-
-export function harvestPlot(state, index = state.selectedPlot) {
-  const plot = state.plots[index];
-  moveGardenerToPlot(state, index);
-  if (!plot.crop) return setStatus(state, `Bed ${index + 1} is empty. Plant a seed first.`);
-  const crop = cropById(plot.crop);
-  if (stageOf(plot) !== 'mature') return setStatus(state, `${crop.name} needs ${crop.days - plot.age} more watered night${crop.days - plot.age === 1 ? '' : 's'}.`);
-  state.harvest[crop.id] += crop.yield;
-  state.totalHarvested += crop.yield;
-  addEffect(state, index, `+${crop.yield} ${crop.name}`);
-  if (crop.regrow && crop.seasons.includes(currentSeason(state))) {
-    plot.age = Math.max(0, crop.days - crop.regrow);
-    plot.pulse = 18;
-    return setStatus(state, `Harvested ${crop.yield} ${crop.name}. It will regrow if kept damp.`);
+export function grantSeasonSeeds(state) {
+  for (const cropId of cropsForSeason(state.season)) {
+    state.seeds[cropId] = (state.seeds[cropId] ?? 0) + 3;
   }
-  setPlot(state, index, null, 0, plot.moisture);
-  plot.pulse = 18;
-  return setStatus(state, `Harvested ${crop.yield} ${crop.name} into the basket.`);
+  state.selectedSeed = cropsForSeason(state.season)[0];
 }
 
-export function actOnPlot(state, index = state.selectedPlot) {
-  moveGardenerToPlot(state, index);
-  if (state.tool === 'plant') return plantSeed(state, index);
-  if (state.tool === 'water') return waterPlot(state, index);
-  if (state.tool === 'harvest') return harvestPlot(state, index);
-  const plot = state.plots[index];
-  if (!plot.crop) return setStatus(state, `Bed ${index + 1}: empty ${moistureName(plot.moisture)} soil.`);
-  const crop = cropById(plot.crop);
-  return setStatus(state, `Bed ${index + 1}: ${crop.name}, ${stageOf(plot)}, ${moistureName(plot.moisture)} soil.`);
+export function rainingToday(state) {
+  return isRainDay(state.season, state.day);
+}
+
+export function plantSeed(state, bedIndex) {
+  const bed = state.beds[bedIndex];
+  const cropId = state.selectedSeed;
+  if (bed.cropId) return say(state, "That bed is already planted.");
+  if ((state.seeds[cropId] ?? 0) <= 0) return say(state, `No ${CROPS[cropId].name} seeds left — buy more below.`);
+  state.seeds[cropId] -= 1;
+  bed.cropId = cropId;
+  bed.growth = 0;
+  bed.dryNights = 0;
+  state.planted += 1;
+  state.gardenerBed = bedIndex;
+  return say(state, `${CROPS[cropId].name} planted. Water it so it grows tonight.`);
+}
+
+export function waterBed(state, bedIndex) {
+  const bed = state.beds[bedIndex];
+  if (state.can <= 0) return say(state, "The can is empty — refill it at the well (R).");
+  state.can -= 1;
+  bed.moisture = 2;
+  bed.dryNights = 0;
+  state.gardenerBed = bedIndex;
+  state.sprayBed = bedIndex;
+  return say(state, `Bed ${bedIndex + 1} soaked. Soaked soil stays damp tomorrow.`);
+}
+
+export function harvestBed(state, bedIndex) {
+  const bed = state.beds[bedIndex];
+  if (!bed.cropId) return say(state, "Nothing to harvest there yet.");
+  if (growthStageFor(bed.cropId, bed.growth) !== "ready") {
+    return say(state, `${CROPS[bed.cropId].name} is still growing.`);
+  }
+  const crop = CROPS[bed.cropId];
+  state.basket[bed.cropId] = (state.basket[bed.cropId] ?? 0) + crop.yieldCount;
+  state.harvested += crop.yieldCount;
+  state.gardenerBed = bedIndex;
+  state.burstBed = bedIndex;
+  state.floats.push({ bed: bedIndex, text: `+${crop.yieldCount} ${crop.name}`, color: "#1d6b35" });
+  if (crop.regrowNights > 0) {
+    bed.growth = crop.nights - crop.regrowNights;
+    return say(state, `${crop.name} harvested — it regrows in ${crop.regrowNights} nights.`);
+  }
+  state.beds[bedIndex] = { ...emptyBed(), moisture: bed.moisture };
+  return say(state, `${crop.name} harvested into the basket.`);
+}
+
+export function inspectBed(state, bedIndex) {
+  const bed = state.beds[bedIndex];
+  state.gardenerBed = bedIndex;
+  if (!bed.cropId) return say(state, `Bed ${bedIndex + 1}: empty, soil is ${["dry", "damp", "soaked"][bed.moisture]}.`);
+  const crop = CROPS[bed.cropId];
+  const stage = growthStageFor(bed.cropId, bed.growth);
+  return say(state, `Bed ${bedIndex + 1}: ${crop.name}, ${stage}, soil ${["dry", "damp", "soaked"][bed.moisture]}.`);
+}
+
+export function applyTool(state, bedIndex) {
+  state.selectedBed = bedIndex;
+  if (state.tool === "plant") return plantSeed(state, bedIndex);
+  if (state.tool === "water") return waterBed(state, bedIndex);
+  if (state.tool === "harvest") return harvestBed(state, bedIndex);
+  return inspectBed(state, bedIndex);
 }
 
 export function refillCan(state) {
   state.can = CAN_CAPACITY;
-  state.banner = 'Can refilled at the well';
-  return setStatus(state, 'Watering can refilled at the well.');
+  return say(state, "Watering can refilled at the well.");
 }
 
-export function buySeed(state, cropId = state.selectedCrop) {
-  const crop = cropById(cropId);
-  if (!crop.seasons.includes(currentSeason(state))) return setStatus(state, `${crop.name} seed is not sold this season.`);
-  if (state.coins < crop.seedCost) return setStatus(state, `Need ${crop.seedCost} coins for ${crop.name} seed. Sell harvest first.`);
+export function buySelectedSeed(state) {
+  const crop = CROPS[state.selectedSeed];
+  if (state.coins < crop.seedCost) return say(state, "Not enough coins for that seed.");
   state.coins -= crop.seedCost;
-  state.seeds[crop.id] += 1;
-  state.selectedCrop = crop.id;
-  return setStatus(state, `Bought 1 ${crop.name} seed for ${crop.seedCost} coins.`);
+  state.seeds[state.selectedSeed] = (state.seeds[state.selectedSeed] ?? 0) + 1;
+  return say(state, `Bought one ${crop.name} seed for ${crop.seedCost}c.`);
 }
 
-export function sellHarvest(state) {
-  let gained = 0;
-  for (const crop of CROPS) {
-    gained += state.harvest[crop.id] * crop.value;
-    state.harvest[crop.id] = 0;
-  }
-  if (gained <= 0) return setStatus(state, 'The harvest basket is empty.');
-  state.coins += gained;
-  state.banner = `Sold harvest for ${gained} coins`;
-  return setStatus(state, `Sold the harvest basket for ${gained} coins.`);
+export function sellBasket(state) {
+  const value = basketValue(state.basket, state.season, state.day);
+  if (value <= 0) return say(state, "The basket is empty — harvest something first.");
+  state.coins += value;
+  state.basket = {};
+  state.floats.push({ bed: -1, text: `+${value} coins`, color: "#b97a12" });
+  return say(state, `Basket sold for ${value} coins.`);
 }
 
 export function endDay(state) {
-  const raining = rainOnDay(state.day);
+  const rained = rainingToday(state);
   let grew = 0;
-  for (const plot of state.plots) {
-    if (plot.crop && (plot.moisture > 0 || raining)) {
-      plot.age += 1;
-      grew += 1;
-    }
-    plot.moisture = raining ? Math.max(plot.moisture - 1, 1) : Math.max(0, plot.moisture - 1);
-    plot.pulse = Math.max(plot.pulse, plot.crop ? 10 : 0);
-  }
-  const oldSeason = currentSeason(state);
-  state.day += 1;
-  const newSeason = currentSeason(state);
-  let witheredNow = 0;
-  if (newSeason !== oldSeason) {
-    for (const plot of state.plots) {
-      if (!plot.crop) continue;
-      const crop = cropById(plot.crop);
-      if (!crop.seasons.includes(newSeason) && plot.age < crop.days) {
-        setPlot(state, plot.index, null, 0, 0);
-        witheredNow += 1;
+  let wiltedNow = 0;
+  let becameReady = 0;
+  for (const bed of state.beds) {
+    const moistureAtNight = rained ? 2 : bed.moisture;
+    if (bed.cropId) {
+      const wasReady = growthStageFor(bed.cropId, bed.growth) === "ready";
+      if (moistureAtNight >= 1) {
+        bed.growth += 1;
+        bed.dryNights = 0;
+        grew += 1;
+        if (!wasReady && growthStageFor(bed.cropId, bed.growth) === "ready") becameReady += 1;
+      } else {
+        bed.dryNights += 1;
+        if (bed.dryNights >= 2) {
+          bed.cropId = null;
+          bed.growth = 0;
+          bed.dryNights = 0;
+          state.withered += 1;
+          wiltedNow += 1;
+        }
       }
     }
-    state.withered += witheredNow;
-    const first = seasonCrops(state)[0];
-    if (first) state.selectedCrop = first.id;
+    bed.moisture = soilCarryOver(bed.moisture, rained);
   }
-  state.banner = `Day ${dayInSeason(state.day)}: ${grew} crop${grew === 1 ? '' : 's'} grew${raining ? ' in rain' : ''}`;
-  if (witheredNow > 0) state.banner += `, ${witheredNow} withered`;
-  return setStatus(state, `${state.banner}. ${rainOnDay(state.day) ? 'Rain is forecast today.' : 'Water dry beds before night.'}`);
+  state.daySummary = `Day ${state.day} done: ${grew} crops grew${becameReady ? `, ${becameReady} ready` : ""}${wiltedNow ? `, ${wiltedNow} wilted` : ""}.`;
+  state.sprayBed = -1;
+  state.burstBed = -1;
+  if (state.day >= 10) return advanceSeason(state);
+  state.day += 1;
+  return say(state, `${state.daySummary} ${rainingToday(state) ? "Rain today waters every bed." : "Water dry beds before night."}`);
 }
 
-export function moistureName(moisture) {
-  return moisture >= 2 ? 'soaked' : moisture === 1 ? 'damp' : 'dry';
+export function advanceSeason(state) {
+  const finishedYear = state.season === 3;
+  state.season = (state.season + 1) % 4;
+  state.day = 1;
+  if (finishedYear) {
+    state.year += 1;
+    if (state.coins >= 150) state.won = true;
+  }
+  state.beds = state.beds.map((bed) => ({ ...emptyBed(), moisture: bed.moisture }));
+  grantSeasonSeeds(state);
+  const names = ["Spring", "Summer", "Autumn", "Winter"];
+  return say(state, `${names[state.season]} begins: new crops, same rain ledger. Festival crop sells double on day 10.`);
 }
 
-export function harvestValue(state) {
-  return CROPS.reduce((sum, crop) => sum + state.harvest[crop.id] * crop.value, 0);
+export function basketTotal(state) {
+  return basketValue(state.basket, state.season, state.day);
 }
 
-export function addEffect(state, plotIndex, text) {
-  state.effects = [{ plotIndex, text, life: 70 }];
+export function sellPriceNow(state, cropId) {
+  return sellPriceFor(cropId, state.season, state.day);
 }
 
-export function tickEffects(state) {
-  for (const plot of state.plots) plot.pulse = Math.max(0, plot.pulse - 1);
-  state.effects = state.effects.filter((effect) => {
-    effect.life -= 1;
-    return effect.life > 0;
-  });
-}
-
-function setStatus(state, text) {
-  state.status = text;
+function say(state, text) {
+  state.message = text;
   return state;
 }

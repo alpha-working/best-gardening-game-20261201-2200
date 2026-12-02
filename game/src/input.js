@@ -1,62 +1,114 @@
-// Keyboard and mouse input mapping for Rainledger Garden.
-import { plotAtPoint, VIEW } from './render.js';
-import { actOnPlot, endDay, moveGardenerToPlot, refillCan, seasonCrops } from './state.js';
+// Input: mouse clicks on beds and the well, keyboard for tools, seeds,
+// movement and the day cycle. Every action answers at once with a sound
+// and a redraw.
 
-export function bindGardenInput(canvas, state, onChange) {
-  canvas.addEventListener('click', (event) => {
+import { applyTool, buySelectedSeed, endDay, refillCan, sellBasket, newGarden } from "./state.js";
+import { cropsForSeason } from "./crops.js";
+import { bedIndexAt, WELL_RECT } from "./render.js";
+import { soundDayEnd, soundHarvest, soundPlant, soundWater, toggleMute } from "./audio.js";
+
+export function attachInput(state, els, redraw) {
+  const canvas = els.canvas;
+
+  canvas.addEventListener("click", (ev) => {
     const rect = canvas.getBoundingClientRect();
-    const x = (event.clientX - rect.left) * (VIEW.width / rect.width);
-    const y = (event.clientY - rect.top) * (VIEW.height / rect.height);
-    const index = plotAtPoint(x, y);
-    if (index >= 0) {
-      actOnPlot(state, index);
-      onChange('act');
+    const x = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+    if (x >= WELL_RECT.x && x <= WELL_RECT.x + WELL_RECT.w && y >= WELL_RECT.y && y <= WELL_RECT.y + WELL_RECT.h + 30) {
+      refillCan(state);
+      soundWater();
+      redraw();
+      return;
+    }
+    const idx = bedIndexAt(x, y);
+    if (idx >= 0) {
+      actOnBed(state, idx);
+      redraw();
     }
   });
-  window.addEventListener('keydown', (event) => {
-    const key = event.key.toLowerCase();
-    const tools = { 1: 'plant', 2: 'water', 3: 'harvest', 4: 'inspect' };
-    if (tools[key]) {
-      state.tool = tools[key];
-      onChange('tool');
-      return;
+
+  els.toolButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.tool = btn.dataset.tool;
+      redraw();
+    });
+  });
+
+  els.inventory.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-seed]");
+    if (btn) {
+      state.selectedSeed = btn.dataset.seed;
+      state.tool = "plant";
+      redraw();
     }
-    if (key === 'q' || key === 'e') {
-      cycleSeed(state, key === 'e' ? 1 : -1);
-      onChange('seed');
-      return;
-    }
-    if (key === ' ' || key === 'spacebar') {
-      event.preventDefault();
-      actOnPlot(state, state.selectedPlot);
-      onChange('act');
-      return;
-    }
-    if (key === 'enter' || key === 'n') {
+  });
+
+  els.endDayBtn.addEventListener("click", () => {
+    endDay(state);
+    soundDayEnd();
+    redraw();
+  });
+  els.refillBtn.addEventListener("click", () => {
+    refillCan(state);
+    soundWater();
+    redraw();
+  });
+  els.buyBtn.addEventListener("click", () => {
+    buySelectedSeed(state);
+    redraw();
+  });
+  els.sellBtn.addEventListener("click", () => {
+    sellBasket(state);
+    soundHarvest();
+    redraw();
+  });
+  els.newBtn.addEventListener("click", () => {
+    Object.assign(state, newGarden());
+    redraw();
+  });
+  els.muteBtn.addEventListener("click", () => {
+    els.muteBtn.textContent = toggleMute() ? "Sound: off" : "Sound: on";
+  });
+
+  window.addEventListener("keydown", (ev) => {
+    const key = ev.key.toLowerCase();
+    const col = state.selectedBed % 4;
+    const row = Math.floor(state.selectedBed / 4);
+    if (key === "arrowleft" || key === "a") state.selectedBed = row * 4 + Math.max(0, col - 1);
+    else if (key === "arrowright" || key === "d") state.selectedBed = row * 4 + Math.min(3, col + 1);
+    else if (key === "arrowup" || key === "w") state.selectedBed = Math.max(0, row - 1) * 4 + col;
+    else if (key === "arrowdown" || key === "s") state.selectedBed = Math.min(2, row + 1) * 4 + col;
+    else if (key === "1") state.tool = "plant";
+    else if (key === "2") state.tool = "water";
+    else if (key === "3") state.tool = "harvest";
+    else if (key === "4") state.tool = "inspect";
+    else if (key === "q" || key === "e") cycleSeed(state, key === "e" ? 1 : -1);
+    else if (key === " ") {
+      ev.preventDefault();
+      actOnBed(state, state.selectedBed);
+    } else if (key === "enter") {
       endDay(state);
-      onChange('day');
-      return;
-    }
-    if (key === 'r') {
+      soundDayEnd();
+    } else if (key === "r") {
       refillCan(state);
-      onChange('refill');
-      return;
-    }
-    const moves = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] };
-    if (moves[key]) {
-      event.preventDefault();
-      const [dx, dy] = moves[key];
-      const col = Math.min(3, Math.max(0, (state.selectedPlot % 4) + dx));
-      const row = Math.min(2, Math.max(0, Math.floor(state.selectedPlot / 4) + dy));
-      moveGardenerToPlot(state, row * 4 + col);
-      onChange('move');
-    }
+      soundWater();
+    } else return;
+    state.gardenerBed = state.selectedBed;
+    redraw();
   });
 }
 
-export function cycleSeed(state, delta) {
-  const crops = seasonCrops(state);
-  const at = Math.max(0, crops.findIndex((crop) => crop.id === state.selectedCrop));
-  state.selectedCrop = crops[(at + delta + crops.length) % crops.length].id;
-  state.tool = 'plant';
+function actOnBed(state, idx) {
+  const before = state.message;
+  applyTool(state, idx);
+  if (state.tool === "plant") soundPlant();
+  else if (state.tool === "water") soundWater();
+  else if (state.tool === "harvest") soundHarvest();
+  return before !== state.message;
+}
+
+function cycleSeed(state, dir) {
+  const list = cropsForSeason(state.season);
+  const i = list.indexOf(state.selectedSeed);
+  state.selectedSeed = list[(i + dir + list.length) % list.length];
 }

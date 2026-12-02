@@ -1,123 +1,161 @@
-// Rainledger Garden boot, HUD sync, screenshot states, and main loop.
-import { SEASONS, cropById, dayInSeason, daysLeft, rainOnDay, seasonOfDay, stageOf, yearOfDay } from './crops.js';
-import { buySeed, createGardenState, currentSeason, endDay, harvestPlot, harvestValue, moistureName, plantSeed, refillCan, seasonCrops, selectedPlot, sellHarvest, setPlot, tickEffects, waterPlot } from './state.js';
-import { drawGarden } from './render.js';
-import { bindGardenInput } from './input.js';
-import { playGardenTone } from './audio.js';
+// Boot: builds the garden state, wires input, runs the render loop.
+// Screenshot states (?shot=cover|harvest|rain|festival) pose the real game
+// at four moments so the maker's screenshots show growth, harvest payoff,
+// rain and the season festival.
 
-const canvas = document.querySelector('#garden');
-const ctx = canvas.getContext('2d');
-const state = createGardenState();
-applyShotState(new URLSearchParams(location.search).get('shot'));
-let frame = 0;
+import { newGarden, emptyBed } from "./state.js";
+import { drawScene, renderPanels, SCENE_W, SCENE_H } from "./render.js";
+import { attachInput } from "./input.js";
 
-bindGardenInput(canvas, state, (kind) => {
-  playGardenTone(kind);
-  syncHud();
-});
-bindButtons();
-syncHud();
-requestAnimationFrame(loop);
+const canvas = document.getElementById("scene");
+canvas.width = SCENE_W;
+canvas.height = SCENE_H;
+const ctx = canvas.getContext("2d");
 
-function loop() {
-  frame += 1;
-  tickEffects(state);
-  drawGarden(ctx, state, frame);
-  requestAnimationFrame(loop);
+const els = {
+  canvas,
+  seasonPill: document.getElementById("season-pill"),
+  coinPill: document.getElementById("coin-pill"),
+  coinBar: document.getElementById("coin-bar"),
+  message: document.getElementById("message"),
+  summary: document.getElementById("summary"),
+  calendar: document.getElementById("calendar"),
+  market: document.getElementById("market"),
+  inventory: document.getElementById("inventory"),
+  bedInfo: document.getElementById("bed-info"),
+  stats: document.getElementById("stats"),
+  seedInfo: document.getElementById("seed-info"),
+  canInfo: document.getElementById("can-info"),
+  toolButtons: [...document.querySelectorAll("[data-tool]")],
+  endDayBtn: document.getElementById("end-day"),
+  refillBtn: document.getElementById("refill"),
+  buyBtn: document.getElementById("buy-seed"),
+  sellBtn: document.getElementById("sell-harvest"),
+  newBtn: document.getElementById("new-garden"),
+  muteBtn: document.getElementById("mute"),
+};
+
+const state = newGarden();
+const shot = new URLSearchParams(location.search).get("shot");
+if (shot) poseShot(state, shot);
+
+let dirty = true;
+function redraw() {
+  dirty = true;
 }
 
-function bindButtons() {
-  for (const button of document.querySelectorAll('[data-tool]')) {
-    button.addEventListener('click', () => {
-      state.tool = button.dataset.tool;
-      playGardenTone('tool');
-      syncHud();
-    });
+attachInput(state, els, redraw);
+renderPanels(state, els);
+
+let start = performance.now();
+function frame(now) {
+  const t = shot ? 0.6 : (now - start) / 1000;
+  drawScene(ctx, state, t);
+  if (dirty) {
+    renderPanels(state, els);
+    dirty = false;
   }
-  document.querySelector('#end-day').addEventListener('click', () => { endDay(state); playGardenTone('day'); syncHud(); });
-  document.querySelector('#refill').addEventListener('click', () => { refillCan(state); playGardenTone('refill'); syncHud(); });
-  document.querySelector('#buy-seed').addEventListener('click', () => { buySeed(state); playGardenTone('seed'); syncHud(); });
-  document.querySelector('#sell').addEventListener('click', () => { sellHarvest(state); playGardenTone('harvest'); syncHud(); });
-  document.querySelector('#reset').addEventListener('click', () => { Object.assign(state, createGardenState()); playGardenTone('day'); syncHud(); });
+  if (!shot) requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function setBed(state, i, cropId, growth, moisture) {
+  state.beds[i] = { ...emptyBed(), cropId, growth, moisture };
 }
 
-function syncHud() {
-  const season = SEASONS[currentSeason(state)];
-  const plot = selectedPlot(state);
-  const crop = cropById(state.selectedCrop);
-  setText('#season-badge', `${season.name} · Day ${dayInSeason(state.day)}/10 · Year ${yearOfDay(state.day)}`);
-  setText('#goal', `Coins ${state.coins} / 150 · Basket value ${harvestValue(state)}`);
-  setText('#status', state.status);
-  setText('#footer-date', `${season.name} Day ${dayInSeason(state.day)} · ${rainOnDay(state.day) ? 'Rain today' : 'No rain today'} · ${10 - dayInSeason(state.day)} days left this season`);
-  setText('#plot-info', plot.crop ? `Bed ${plot.index + 1}: ${cropById(plot.crop).name}, ${stageOf(plot)}, ${moistureName(plot.moisture)} soil${stageOf(plot) === 'mature' ? ', ready to harvest' : `, ${daysLeft(plot)} watered nights left`}` : `Bed ${plot.index + 1}: empty, ${moistureName(plot.moisture)} soil`);
-  setText('#crop-info', `${crop.name}: ${crop.days} nights, yield ${crop.yield}, seed ${crop.seedCost}c, sells ${crop.value}c${crop.regrow ? `, regrows in ${crop.regrow}` : ''}`);
-  setText('#can-info', `Watering can ${state.can}/6 · Tool ${state.tool}`);
-  renderCalendar();
-  renderInventory();
-  for (const button of document.querySelectorAll('[data-tool]')) button.classList.toggle('active', button.dataset.tool === state.tool);
-}
-
-function renderCalendar() {
-  const season = currentSeason(state);
-  const today = dayInSeason(state.day);
-  const dots = Array.from({ length: 10 }, (_, i) => {
-    const day = state.day - today + i + 1;
-    const cls = i + 1 === today ? 'today' : i + 1 < today ? 'past' : '';
-    return `<span class="day-dot ${cls}" title="Day ${i + 1}${rainOnDay(day) ? ' rain' : ''}">${i + 1}${rainOnDay(day) ? '☂' : ''}</span>`;
-  }).join('');
-  document.querySelector('#calendar').innerHTML = `<strong>${SEASONS[season].name} calendar</strong><div class="day-row">${dots}</div><p>${seasonCrops(state).map((c) => c.name).join(' · ')}</p><p>${rainOnDay(state.day) ? 'Rain waters every bed tonight.' : 'No rain: soaked soil stays damp tomorrow.'}</p>`;
-}
-
-function renderInventory() {
-  const seasonCropsList = seasonCrops(state);
-  document.querySelector('#seeds').innerHTML = seasonCropsList.map((crop) => `<button class="seed ${state.selectedCrop === crop.id ? 'active' : ''}" data-seed="${crop.id}" aria-label="Select ${crop.name} seed">${crop.name} seed ×${state.seeds[crop.id]}</button>`).join('');
-  for (const button of document.querySelectorAll('[data-seed]')) {
-    button.addEventListener('click', () => {
-      state.selectedCrop = button.dataset.seed;
-      state.tool = 'plant';
-      playGardenTone('seed');
-      syncHud();
-    });
-  }
-  const harvestRows = Object.entries(state.harvest).filter(([, n]) => n > 0).map(([id, n]) => `${cropById(id).name} ×${n}`).join(' · ') || 'basket empty';
-  setText('#harvest', `Harvest: ${harvestRows}`);
-  setText('#totals', `Planted ${state.totalPlanted} · Harvested ${state.totalHarvested} · Withered ${state.withered}`);
-}
-
-function setText(selector, text) {
-  document.querySelector(selector).textContent = text;
-}
-
-function applyShotState(shot) {
-  if (shot === 'harvest') {
-    state.tool = 'harvest';
-    harvestPlot(state, 0);
-    harvestPlot(state, 5);
-    state.selectedCrop = 'lettuce';
-    plantSeed(state, 3);
-    waterPlot(state, 8);
-    endDay(state);
-    state.banner = 'After harvest: new sprouts, basket fuller';
-  }
-  if (shot === 'season') {
-    state.day = 11;
-    state.coins = 54;
+function poseShot(state, name) {
+  if (name === "cover") {
+    state.day = 4;
+    state.coins = 34;
+    setBed(state, 0, "pea", 3, 1);
+    setBed(state, 1, "lettuce", 1, 2);
+    setBed(state, 2, "carrot", 2, 1);
+    setBed(state, 4, "pea", 2, 1);
+    setBed(state, 5, "lettuce", 2, 0);
+    setBed(state, 6, "carrot", 0, 2);
+    setBed(state, 8, "carrot", 4, 1);
+    setBed(state, 9, "lettuce", 1, 1);
+    setBed(state, 10, "pea", 0, 0);
+    state.basket = { pea: 2, lettuce: 1 };
+    state.tool = "water";
+    state.selectedBed = 0;
+    state.gardenerBed = 0;
+    state.sprayBed = 0;
+    state.can = 5;
+    state.planted = 9;
+    state.harvested = 3;
+    state.message = "Spring beds are alive: water dry soil, harvest Ready crops, then end the day.";
+  } else if (name === "harvest") {
+    state.day = 6;
+    state.coins = 47;
+    setBed(state, 1, "lettuce", 2, 1);
+    setBed(state, 2, "carrot", 1, 0);
+    setBed(state, 3, "lettuce", 0, 0);
+    setBed(state, 4, "pea", 3, 0);
+    setBed(state, 6, "carrot", 4, 1);
+    setBed(state, 8, "pea", 1, 2);
+    setBed(state, 9, "carrot", 4, 0);
+    setBed(state, 10, "lettuce", 1, 1);
+    state.basket = { pea: 4, lettuce: 2, carrot: 3 };
+    state.tool = "harvest";
+    state.selectedBed = 6;
+    state.gardenerBed = 6;
+    state.burstBed = 6;
+    state.floats = [{ bed: 6, text: "+3 Carrot", color: "#1d6b35" }];
+    state.can = 4;
+    state.planted = 11;
+    state.harvested = 9;
+    state.daySummary = "Day 5 done: 7 crops grew, 2 ready.";
+    state.message = "Harvest burst: basket is filling for the day-10 pea festival.";
+  } else if (name === "rain") {
+    state.season = 1;
+    state.day = 3;
+    state.coins = 58;
+    state.seeds = { basil: 3, tomato: 2, corn: 2 };
+    state.selectedSeed = "tomato";
+    setBed(state, 0, "tomato", 3, 2);
+    setBed(state, 1, "corn", 1, 2);
+    setBed(state, 2, "basil", 2, 2);
+    setBed(state, 4, "tomato", 1, 2);
+    setBed(state, 5, "corn", 4, 2);
+    setBed(state, 6, "basil", 0, 2);
+    setBed(state, 8, "tomato", 5, 2);
+    setBed(state, 9, "corn", 0, 2);
+    setBed(state, 10, "basil", 1, 2);
+    for (const i of [3, 7, 11]) state.beds[i].moisture = 2;
+    state.basket = { basil: 2 };
+    state.tool = "inspect";
+    state.selectedBed = 0;
+    state.gardenerBed = 0;
     state.can = 6;
-    state.tool = 'water';
-    state.selectedCrop = 'tomato';
-    state.selectedPlot = 1;
-    for (let i = 0; i < 12; i += 1) setPlot(state, i, null, 0, i % 3);
-    setPlot(state, 0, 'tomato', 5, 1);
-    setPlot(state, 1, 'corn', 2, 2);
-    setPlot(state, 2, 'basil', 0, 1);
-    setPlot(state, 4, 'tomato', 1, 2);
-    setPlot(state, 5, 'corn', 6, 1);
-    setPlot(state, 6, 'basil', 2, 0);
-    setPlot(state, 8, 'tomato', 3, 1);
-    setPlot(state, 9, 'corn', 0, 2);
-    state.harvest.pea = 4;
-    state.harvest.carrot = 3;
-    state.status = 'Summer begins: tomato, corn and basil replace spring beds.';
-    state.banner = 'Summer Day 1: new crops, same rain ledger';
+    state.planted = 9;
+    state.harvested = 2;
+    state.message = "Rain today: every bed is soaked for free. Save the can for dry days.";
+  } else if (name === "festival") {
+    state.season = 2;
+    state.day = 10;
+    state.coins = 132;
+    state.seeds = { wheat: 2, kale: 1, pumpkin: 1 };
+    state.selectedSeed = "pumpkin";
+    setBed(state, 0, "pumpkin", 7, 1);
+    setBed(state, 1, "wheat", 3, 1);
+    setBed(state, 2, "kale", 4, 2);
+    setBed(state, 4, "pumpkin", 7, 2);
+    setBed(state, 5, "wheat", 1, 0);
+    setBed(state, 6, "kale", 2, 1);
+    setBed(state, 8, "pumpkin", 7, 1);
+    setBed(state, 9, "wheat", 3, 2);
+    setBed(state, 10, "pumpkin", 5, 1);
+    state.basket = { pumpkin: 2, wheat: 3 };
+    state.tool = "harvest";
+    state.selectedBed = 0;
+    state.gardenerBed = 0;
+    state.burstBed = 0;
+    state.floats = [{ bed: 0, text: "+2 Pumpkin", color: "#b45309" }];
+    state.can = 3;
+    state.planted = 14;
+    state.harvested = 18;
+    state.daySummary = "Festival day: pumpkins sell x2 today only.";
+    state.message = "Autumn festival: sell pumpkins today for double coins.";
   }
 }

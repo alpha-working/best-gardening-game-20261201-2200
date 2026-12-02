@@ -1,72 +1,69 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rainledger Garden</title>
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rainledger Garden</title>
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>Rainledger Garden</h1>
-      <p>Plant by season, keep soil damp, harvest on schedule.</p>
-    </div>
-    <div class="badges" aria-label="Garden status">
-      <span id="season-badge">Spring</span>
-      <span id="goal">Coins 0 / 150</span>
-    </div>
-  </header>
+<header class="topbar">
+  <div>
+    <h1>Rainledger Garden</h1>
+    <p class="tagline">Plant by season, keep soil damp, harvest on schedule.</p>
+  </div>
+  <div class="pills">
+    <span class="pill" id="season-pill">Spring · Day 1/10 · Year 1</span>
+    <span class="pill" id="coin-pill">Coins 18 / 150 · Basket value 0</span>
+    <div class="coin-track"><div id="coin-bar"></div></div>
+  </div>
+</header>
 
-  <main class="layout">
-    <section class="garden-card" aria-label="Garden beds">
-      <canvas id="garden" width="860" height="540" aria-label="Garden canvas with twelve beds and a gardener holding a watering can"></canvas>
-      <p id="status" class="status" aria-live="polite"></p>
-      <p class="hint">Move: WASD/arrows · Click bed: use tool · 1 Plant · 2 Water · 3 Harvest · 4 Inspect · Q/E seed · Space act · Enter end day · R refill</p>
+<main class="layout">
+  <section class="scene-wrap">
+    <canvas id="scene" width="860" height="560"></canvas>
+    <div id="summary" class="summary" style="display:none"></div>
+    <p id="message" class="message"></p>
+    <p class="controls">Move: WASD/arrows · Click bed: use tool · 1 Plant · 2 Water · 3 Harvest · 4 Inspect · Q/E seed · Space act · Enter end day · R refill</p>
+  </section>
+
+  <aside class="panels">
+    <section class="panel" id="calendar"></section>
+    <section class="panel">
+      <div id="inventory"></div>
+      <p class="panel-note" id="seed-info"></p>
+      <p class="panel-note" id="stats"></p>
+      <div class="tool-row">
+        <button id="buy-seed">Buy selected seed</button>
+        <button id="sell-harvest" class="primary">Sell harvest</button>
+      </div>
     </section>
+    <section class="panel" id="market"></section>
+    <section class="panel">
+      <div class="panel-title">Tools</div>
+      <div class="tool-row">
+        <button data-tool="plant">1 Plant</button>
+        <button data-tool="water">2 Water</button>
+        <button data-tool="harvest">3 Harvest</button>
+        <button data-tool="inspect">4 Inspect</button>
+      </div>
+      <p class="panel-note" id="can-info">Watering can 6/6</p>
+      <p class="panel-note" id="bed-info"></p>
+      <div class="tool-row">
+        <button id="end-day" class="primary">End day</button>
+        <button id="refill">Refill can</button>
+        <button id="new-garden">New garden</button>
+        <button id="mute">Sound: on</button>
+      </div>
+    </section>
+  </aside>
+</main>
 
-    <aside class="sidebar" aria-label="Garden controls and inventory">
-      <section class="panel">
-        <h2>Season calendar</h2>
-        <div id="calendar"></div>
-      </section>
+<footer class="footer">
+  <span>Rain waters every bed. Soaked soil stays damp tomorrow; two dry nights wilt a crop.</span>
+  <span>Goal: reach 150 coins by planning each 10-day season.</span>
+</footer>
 
-      <section class="panel">
-        <h2>Tools</h2>
-        <div class="button-row" role="group" aria-label="Tools">
-          <button data-tool="plant">1 Plant</button>
-          <button data-tool="water">2 Water</button>
-          <button data-tool="harvest">3 Harvest</button>
-          <button data-tool="inspect">4 Inspect</button>
-        </div>
-        <p id="can-info"></p>
-        <p id="plot-info"></p>
-        <div class="button-row">
-          <button id="end-day" class="primary">End day</button>
-          <button id="refill">Refill can</button>
-          <button id="reset">New garden</button>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2>Seed + harvest inventory</h2>
-        <p id="harvest"></p>
-        <div id="seeds" class="seed-grid" aria-label="Seeds for this season"></div>
-        <p id="crop-info"></p>
-        <p id="totals"></p>
-        <div class="button-row">
-          <button id="buy-seed">Buy selected seed</button>
-          <button id="sell" class="primary">Sell harvest</button>
-        </div>
-      </section>
-    </aside>
-  </main>
-
-  <footer class="footer">
-    <span id="footer-date">Spring Day 4</span>
-    <span>Goal: reach 150 coins by planning each 10-day season.</span>
-  </footer>
-
-  <script type="module" src="src/main.js"></script>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>
